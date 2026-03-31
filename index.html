@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flashcard Final</title>
+
+<style>
+body { font-family: Arial; text-align:center; background:#f5f5f5; }
+
+.page { display:none; }
+.active { display:block; }
+
+.grid {
+  display:grid;
+  grid-template-columns: repeat(auto-fit,120px);
+  gap:15px;
+  justify-content:center;
+}
+
+.card {
+  width:120px; height:120px;
+  perspective:1000px;
+}
+
+.inner {
+  width:100%; height:100%;
+  transition:0.5s;
+  transform-style:preserve-3d;
+}
+
+.card.flip .inner { transform: rotateY(180deg); }
+
+.face {
+  position:absolute;
+  width:100%; height:100%;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  backface-visibility:hidden;
+}
+
+.front img { width:100%; height:100%; object-fit:cover; }
+
+.back {
+  background:#111; color:#fff;
+  transform: rotateY(180deg);
+}
+
+.hanzi { font-size:26px; }
+.hanviet { color:#ffd; }
+.pinyin { color:#0ff; }
+
+button { margin:5px; padding:8px; }
+</style>
+</head>
+
+<body>
+
+<!-- HOME -->
+<div id="homePage" class="page active">
+<h2>Flashcard</h2>
+<button onclick="showPage('savePage')">Lưu</button>
+<button onclick="showPage('reviewPage')">Xem</button>
+<button onclick="showPage('quizPage')">Quiz</button>
+</div>
+
+<!-- SAVE -->
+<div id="savePage" class="page">
+<input type="file" id="file"><br><br>
+<input id="text" placeholder="Hán tự"><br><br>
+<input id="hanviet" placeholder="Hán Việt"><br><br>
+<input id="pinyin" placeholder="Pinyin"><br><br>
+<button onclick="save()">Lưu</button>
+<button onclick="showPage('homePage')">Home</button>
+<div id="preview"></div>
+</div>
+
+<!-- REVIEW -->
+<div id="reviewPage" class="page">
+<h3>Xem (bấm để nghe)</h3>
+<button onclick="showPage('homePage')">Home</button>
+<div id="list" class="grid"></div>
+</div>
+
+<!-- QUIZ -->
+<div id="quizPage" class="page">
+<h3>Quiz</h3>
+<button onclick="nextQuiz()">Next</button>
+<button onclick="showAnswer()">Hiện đáp án</button>
+<button onclick="showPage('homePage')">Home</button>
+<div id="quizBox"></div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAkE_6XQVgKJHkMMnKCwTKCE7yA-Y_SzeU",
+  authDomain: "cards-aa1bb.firebaseapp.com",
+  projectId: "cards-aa1bb",
+  storageBucket: "cards-aa1bb.firebasestorage.app"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const storage = getStorage(app);
+
+let cards=[];
+let current=null;
+let mode=null;
+
+// 🔥 FIX audio iPhone
+document.body.addEventListener("click", ()=>{
+  speechSynthesis.resume();
+});
+
+// NAV
+window.showPage=id=>{
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+
+  if(id==="reviewPage") load();
+  if(id==="quizPage") load();
+};
+
+// UPLOAD
+file.onchange=e=>{
+  let f=e.target.files[0];
+  preview.innerHTML=f.name;
+  window.fileData=f;
+};
+
+// SAVE
+window.save=async ()=>{
+  let file=window.fileData;
+
+  const storageRef = ref(storage, 'images/' + Date.now());
+  await uploadBytes(storageRef, file);
+  const url = await getDownloadURL(storageRef);
+
+  await addDoc(collection(db,"cards"),{
+    img:url,
+    text:text.value,
+    hanviet:hanviet.value,
+    pinyin:pinyin.value
+  });
+
+  alert("Saved");
+};
+
+// LOAD
+async function load(){
+  const snap=await getDocs(collection(db,"cards"));
+  cards=[];
+  snap.forEach(d=>cards.push(d.data()));
+  render();
+}
+
+// RENDER REVIEW
+function render(){
+  list.innerHTML=cards.map(c=>`
+  <div class="card" onclick="flip(this,'${c.text}')">
+    <div class="inner">
+      <div class="face front"><img src="${c.img}"></div>
+      <div class="face back">
+        <div class="hanzi">${c.text}</div>
+        <div class="hanviet">${c.hanviet||""}</div>
+        <div class="pinyin">${c.pinyin||""}</div>
+      </div>
+    </div>
+  </div>`).join("");
+}
+
+// 🔥 FLIP + READ CHUẨN
+window.flip=(el,text)=>{
+  el.classList.add("flip");
+
+  speechSynthesis.cancel();
+
+  let u=new SpeechSynthesisUtterance(text);
+  u.lang="zh-CN";
+  u.rate=0.9;
+
+  let done=false;
+
+  u.onend=()=>{
+    done=true;
+    setTimeout(()=>el.classList.remove("flip"),500);
+  };
+
+  speechSynthesis.speak(u);
+
+  setTimeout(()=>{
+    if(!done){
+      el.classList.remove("flip");
+    }
+  },2000);
+};
+
+// QUIZ
+window.nextQuiz=()=>{
+  if(cards.length===0){
+    quizBox.innerHTML="<h3>Không có dữ liệu</h3>";
+    return;
+  }
+
+  current=cards[Math.floor(Math.random()*cards.length)];
+
+  if(Math.random()>0.5){
+    quizBox.innerHTML=`<img src="${current.img}" width="200">`;
+    mode="image";
+  }else{
+    quizBox.innerHTML=`<h1>${current.text}</h1>`;
+    mode="text";
+  }
+};
+
+window.showAnswer=()=>{
+  if(mode==="image"){
+    quizBox.innerHTML+=`<h2>${current.text}</h2><p>${current.pinyin}</p>`;
+  }else{
+    quizBox.innerHTML+=`<img src="${current.img}" width="200">`;
+  }
+};
+</script>
+
+</body>
+</html>
